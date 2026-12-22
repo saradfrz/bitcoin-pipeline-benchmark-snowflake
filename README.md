@@ -103,14 +103,14 @@ Back in Snowsight, check the stage before processing.
 
 ```sql
 LIST @BTC_TRADING.BINANCE_BRONZE.LANDING_ZONE;
-CALL BTC_TRADING.ORCHESTRATION.DQ_LANDING_SCOPE();
+CALL BTC_TRADING.ORCHESTRATION.DQ_LANDING_SCOPE('FULL');
 ```
 
 Expect one file and the same date for `lo` and `hi`. If the dates differ, inspect the stage before continuing.
 
 ## 6. Build the tables
 
-> **Warning** — FULL clears the pipeline tables after the landing check passes. It rebuilds everything from the current stage. Use it only for a fresh installation or an intentional rebuild with all required files present.
+> **Warning** — FULL clears the pipeline tables after the landing check passes. It rebuilds the staged history through D−2, where D is the UTC date at the start of the landing check. D−1 may already be staged. A missing D−2 stops the job before reset. Use it only for a fresh installation or an intentional rebuild with all required files present.
 
 ```sql
 EXECUTE TASK BTC_TRADING.ORCHESTRATION.BINANCE_BITCOIN_FULL;
@@ -155,8 +155,8 @@ Both moving averages should be `NULL` until you have 50 and 200 daily closes res
 
 ## Add the next day
 
-1. Once yesterday’s archive is published, change `timedelta(days=2)` to `timedelta(days=1)` and repeat steps 4–5. Keep the first file staged. If more time has passed, supply every missing date through yesterday UTC.
-2. Run the command below once. DELTA checks coverage through yesterday regardless of the last filename.
+1. Once yesterday’s archive is published, change `timedelta(days=2)` to `timedelta(days=1)` and repeat steps 4–5. Keep the first file staged. Skip preparation if yesterday is already staged. If several days were missed, stage the missing history and rerun FULL through D−2 before DELTA.
+2. Run the command below once. DELTA requires yesterday’s file and copies only that date. Check the range with `CALL BTC_TRADING.ORCHESTRATION.DQ_LANDING_SCOPE('DELTA');`.
 3. Check task history through `DELTA_PRUNE_366_DAYS`, then repeat the verification query. For two consecutive input days, expect two dates and unchanged trade counts for the first.
 
 ```sql

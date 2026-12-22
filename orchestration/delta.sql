@@ -13,15 +13,30 @@ CREATE OR REPLACE TASK BTC_TRADING.ORCHESTRATION.BINANCE_BITCOIN_DELTA
 AS
 EXECUTE IMMEDIATE FROM @BTC_TRADING.ORCHESTRATION.DI_PIPE_ENG_REPO/branches/main/quality/dq_landing_delta.sql;
 
--- Child 1. Load new landing-zone files into Bronze.
+-- Child 1. Load only UTC D-1 and respect COPY history.
 CREATE OR REPLACE TASK BTC_TRADING.ORCHESTRATION.DELTA_BRONZE_BTCUSDT_TRADES_RAW
     WAREHOUSE = SNOWFLAKE_LEARNING_WH
     USER_TASK_TIMEOUT_MS = 14400000
     AFTER BTC_TRADING.ORCHESTRATION.BINANCE_BITCOIN_DELTA
 AS
+DECLARE
+    payload VARCHAR;
+    first_day DATE;
+    last_day DATE;
+    date_pattern VARCHAR;
+    invalid_range EXCEPTION (-20108, 'Invalid Bronze date interval.');
+BEGIN
+    payload := SYSTEM$GET_PREDECESSOR_RETURN_VALUE('BINANCE_BITCOIN_DELTA');
+    SELECT PARSE_JSON(:payload):load_lo::DATE, PARSE_JSON(:payload):hi::DATE
+        INTO :first_day, :last_day;
+    IF (first_day IS NULL OR last_day IS NULL OR first_day <> last_day) THEN
+        RAISE invalid_range;
+    END IF;
+    date_pattern := TO_CHAR(last_day, 'YYYY-MM-DD');
     EXECUTE IMMEDIATE FROM
         @BTC_TRADING.ORCHESTRATION.ETL_SCRIPTS/bronze_btcusdt_trades_raw.sql
-        USING (force_reload => FALSE);
+        USING (force_reload => FALSE, date_pattern => :date_pattern);
+END;
 
 -- Child 2. Build Silver trades after Bronze succeeds.
 CREATE OR REPLACE TASK BTC_TRADING.ORCHESTRATION.DELTA_SILVER_BTCUSDT_TRADES

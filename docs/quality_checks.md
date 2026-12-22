@@ -4,15 +4,15 @@ Reviewed against `quality/*.sql`, `etl/silver/sources.yml` and both task graphs.
 
 | Control | Placement | What passes | Failure effect |
 |---|---|---|---|
-| `DQ_LANDING_SCOPE()` | Both root tasks, before COPY and FULL reset | Nonempty matching file set, valid dates/names, one archive per date and continuous min-to-max coverage | Root fails; descendants do not run |
+| `DQ_LANDING_SCOPE(load_mode)` | Both root tasks, before COPY and FULL reset | Nonempty matching file set, valid dates/names, one archive per date and continuous min-to-max coverage | Root fails; descendants do not run |
 | dbt `not_null` on Bronze `source_file` | Declared in `sources.yml`, selected through dbt build dependencies | Provenance field is not NULL | A failing selected test fails its dbt task |
 | `DQ_AFTER_SUMMARY(payload)` | After summary, before four Gold branches | Exactly one BTCUSDT summary row per date in the requested inclusive interval | Gold and downstream retention are blocked |
 
 ## Scope
 
-Landing scans matching `BTCUSDT-trades-*.parquet` files and derives `lo` and `hi` from them. It catches gaps **inside** those endpoints, duplicate daily files and invalid matching names/dates. It cannot detect that the intended first or last archive is missing because there is no independently configured expected interval. Files outside its matching pattern are not covered by this validation.
+The landing procedure accepts `'FULL'` or `'DELTA'`. D is today's UTC date when the root validates the stage. FULL requires continuous history through D−2 and ignores later dates. DELTA requires D−1 and checks continuity through that day. Missing endpoints fail before any reset or COPY. The first date is discovered from the stage.
 
-FULL passes `summary_hi = landing hi`. DELTA passes yesterday in UTC, irrespective of the latest staged date. The payload also carries `lo` and `hi` as ISO dates. Thus a stage ending too early can pass landing DQ and still fail DELTA summary DQ. Task config dates are not read by these root scripts.
+The root passes `lo`, `load_lo`, `hi` and `summary_hi` as ISO dates. Bronze copies only `load_lo..hi`. FULL starts at the oldest staged date and DELTA starts at D−1. Both check summary coverage from `lo` through `hi`.
 
 Summary DQ compares `COUNT(DISTINCT data)` to `DATEDIFF(day, lo, hi)+1`, and total rows to distinct dates. It filters symbol and interval. It does not examine rows outside that interval.
 
@@ -26,7 +26,7 @@ Use `debug_sql/demo/demo_delta_backfill.sql` in a test environment, one numbered
 
 Calling DQ **before** DELTA is essential to demonstrate the failure. DELTA may repair the missing row before its post-summary gate, in which case a successful graph is expected. Wait for descendants; do not use Run All.
 
-For a landing-gap test, remove an **interior** day's archive from a disposable test stage after preserving a copy. `DQ_LANDING_SCOPE` should raise a missing-day error; restore it before processing. Removing the first or last file only changes the discovered bounds and does not prove missing-endpoint detection.
+For a landing-gap test, remove an **interior** day's archive from a disposable test stage after preserving a copy. `DQ_LANDING_SCOPE` should raise a missing-day error; restore it before processing. Removing the first file shifts the lower bound. Removing the required endpoint fails before COPY or reset.
 
 ## Operational evidence
 

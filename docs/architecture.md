@@ -14,7 +14,7 @@ The daily summary is the shared analytical input. Building indicators from appro
 
 ![Task orchestration](assets/diagrams/02-orchestration.svg)
 
-Both roots call `DQ_LANDING_SCOPE` through mode-specific SQL. FULL checks landing, resets its configured tables and forces Bronze reload; DELTA leaves existing data in place and relies on load history. Both then build Silver trades and daily summary, validate summary coverage, and fan out to four Gold tasks. Only DELTA joins all four branches before retention.
+Both roots call `DQ_LANDING_SCOPE` through mode-specific SQL. FULL requires history through UTC D−2 and forces a reload of only those dates after reset. DELTA requires and copies D−1 only, respecting COPY history. Each root fixes the UTC date once and passes its bounds through the task graph. Both then build Silver trades and daily summary, validate summary coverage, and fan out to four Gold tasks. Only DELTA joins all four branches before retention.
 
 A failed task blocks its dependent tasks. Earlier writes remain committed; the graph is not a single transaction. Concurrent FULL, DELTA, uploads and retention can invalidate the assumed snapshot, so operate them sequentially.
 

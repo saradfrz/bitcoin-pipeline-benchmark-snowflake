@@ -31,15 +31,34 @@ BEGIN
 
 END;
 
--- Child 1. Reload all matching BTCUSDT Parquet files from LANDING_ZONE.
+-- Child 1. Reload history through UTC D-2, even when D-1 is staged.
 CREATE OR REPLACE TASK BTC_TRADING.ORCHESTRATION.FULL_BRONZE_BTCUSDT_TRADES_RAW
     WAREHOUSE = SNOWFLAKE_LEARNING_WH
     USER_TASK_TIMEOUT_MS = 14400000
     AFTER BTC_TRADING.ORCHESTRATION.FULL_RESET_AFTER_LANDING_CHECK
 AS
+DECLARE
+    payload VARCHAR;
+    first_day DATE;
+    last_day DATE;
+    date_pattern VARCHAR;
+    invalid_range EXCEPTION (-20108, 'Invalid Bronze date interval.');
+BEGIN
+    payload := SYSTEM$GET_PREDECESSOR_RETURN_VALUE('BINANCE_BITCOIN_FULL');
+    SELECT PARSE_JSON(:payload):load_lo::DATE, PARSE_JSON(:payload):hi::DATE
+        INTO :first_day, :last_day;
+    IF (first_day IS NULL OR last_day IS NULL OR first_day > last_day) THEN
+        RAISE invalid_range;
+    END IF;
+    -- Only formatted calendar dates enter the staged COPY template.
+    SELECT LISTAGG(TO_CHAR(DATEADD(day, f.value::INTEGER, :first_day), 'YYYY-MM-DD'), '|')
+        WITHIN GROUP (ORDER BY f.index)
+        INTO :date_pattern
+    FROM TABLE(FLATTEN(INPUT => ARRAY_GENERATE_RANGE(0, DATEDIFF(day, :first_day, :last_day) + 1))) f;
     EXECUTE IMMEDIATE FROM
         @BTC_TRADING.ORCHESTRATION.ETL_SCRIPTS/bronze_btcusdt_trades_raw.sql
-        USING (force_reload => TRUE);
+        USING (force_reload => TRUE, date_pattern => :date_pattern);
+END;
 
 -- Child 2. Populate the empty Silver trades table from the reloaded Bronze table.
 CREATE OR REPLACE TASK BTC_TRADING.ORCHESTRATION.FULL_SILVER_BTCUSDT_TRADES

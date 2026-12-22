@@ -29,7 +29,7 @@ DECLARE
     expected_trades NUMBER;
     invalid_demo EXCEPTION (-20001, 'Choose one existing summary day within landing coverage and retention, with matching Silver trades.');
 BEGIN
-    CALL BTC_TRADING.ORCHESTRATION.DQ_LANDING_SCOPE() INTO :scope;
+    CALL BTC_TRADING.ORCHESTRATION.DQ_LANDING_SCOPE('DELTA') INTO :scope;
     lo := GET(scope, 'lo')::DATE;
     IF (d < lo OR d > hi OR d > GET(scope, 'hi')::DATE
         OR d < DATEADD(day, -366, CONVERT_TIMEZONE('UTC', CURRENT_TIMESTAMP())::DATE)) THEN

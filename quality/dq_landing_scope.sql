@@ -1,9 +1,12 @@
 -- Validate a single LIST snapshot. Return its bounds to the calling task.
-CREATE OR REPLACE PROCEDURE BTC_TRADING.ORCHESTRATION.DQ_LANDING_SCOPE()
+CREATE OR REPLACE PROCEDURE BTC_TRADING.ORCHESTRATION.DQ_LANDING_SCOPE(load_mode VARCHAR)
 RETURNS OBJECT LANGUAGE SQL EXECUTE AS CALLER AS
 $$
 DECLARE
     listing VARCHAR;
+    cutoff DATE;
+    invalid_mode EXCEPTION (-20106, 'Expected FULL or DELTA.');
+    missing_endpoint EXCEPTION (-20107, 'Missing required UTC archive: D-2 for FULL or D-1 for DELTA.');
     lo DATE;
     hi DATE;
     files INTEGER;
@@ -14,6 +17,10 @@ DECLARE
     duplicate_day EXCEPTION (-20102, 'Multiple BTCUSDT archives for one day.');
     missing_day EXCEPTION (-20103, 'Missing daily archive between first and last landing dates.');
 BEGIN
+    IF (load_mode IS NULL OR load_mode NOT IN ('FULL', 'DELTA')) THEN
+        RAISE invalid_mode;
+    END IF;
+    cutoff := DATEADD(day, IFF(load_mode = 'FULL', -2, -1), CONVERT_TIMEZONE('UTC', CURRENT_TIMESTAMP())::DATE);
     LIST @BTC_TRADING.BINANCE_BRONZE.LANDING_ZONE
         PATTERN = '(.*/)?BTCUSDT-trades-[^/]*[.]parquet';
     listing := SQLID;
@@ -26,11 +33,18 @@ BEGIN
         FROM names
     )
     SELECT MIN(day), MAX(day), COUNT(*), COUNT(day), COUNT(DISTINCT day)
-    INTO :lo, :hi, :files, :dated, :days FROM dates;
+    INTO :lo, :hi, :files, :dated, :days FROM dates
+    WHERE day IS NULL OR day <= :cutoff;
     IF (files = 0) THEN RAISE empty_stage; END IF;
     IF (files <> dated) THEN RAISE bad_name; END IF;
     IF (dated <> days) THEN RAISE duplicate_day; END IF;
     IF (days <> DATEDIFF(day, lo, hi) + 1) THEN RAISE missing_day; END IF;
-    RETURN OBJECT_CONSTRUCT('lo', TO_CHAR(lo,'YYYY-MM-DD'), 'hi', TO_CHAR(hi,'YYYY-MM-DD'));
+    IF (hi <> cutoff) THEN RAISE missing_endpoint; END IF;
+    RETURN OBJECT_CONSTRUCT(
+        'lo', TO_CHAR(lo, 'YYYY-MM-DD'),
+        'load_lo', TO_CHAR(IFF(load_mode = 'FULL', lo, hi), 'YYYY-MM-DD'),
+        'hi', TO_CHAR(hi, 'YYYY-MM-DD'),
+        'summary_hi', TO_CHAR(hi, 'YYYY-MM-DD')
+    );
 END;
 $$;

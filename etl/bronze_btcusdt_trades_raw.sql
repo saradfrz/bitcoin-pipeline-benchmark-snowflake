@@ -17,6 +17,6 @@ FROM (
     FROM @BTC_TRADING.BINANCE_BRONZE.LANDING_ZONE
 )
 FILE_FORMAT = (TYPE = PARQUET)
-PATTERN = '(.*/)?BTCUSDT-trades-[^/]*[.]parquet'
+PATTERN = '^(.*/)?BTCUSDT-trades-({{ date_pattern }})[.]parquet$'
 ON_ERROR = ABORT_STATEMENT
 FORCE = {{ force_reload }};
